@@ -219,9 +219,10 @@ button.zelle:disabled { cursor: default; }
 .pult::after { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--adern) center bottom / 100% 844px no-repeat; opacity: .3; pointer-events: none; }
 .pult::before, .blatt > footer::before { content: ""; position: absolute; inset: -4px 0 auto; height: 7px; background: repeating-linear-gradient(90deg, rgba(255, 255, 255, .10) 0 1px, transparent 1px 4px), var(--goldband); box-shadow: 0 0 0 1px #0b0a08, 0 -7px 16px rgba(20, 10, 0, .5), 0 3px 7px rgba(0, 0, 0, .7); }
 .stand { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 46px; }
+.stand p { min-width: 0; }
 .stand b { display: block; color: var(--gold); font-size: 27px; line-height: 1.08; text-shadow: 0 1px 0 #000, 0 2px 6px rgba(0, 0, 0, .9); }
 .stand b:not(.lang) { white-space: nowrap; }
-.stand b.lang { font-size: 20px; line-height: 1.18; }
+.stand b.lang { font-size: 20px; line-height: 1.18; overflow-wrap: anywhere; }
 .stand small { display: block; color: var(--auf-stein-leise); font-size: 15px; line-height: 1.25; }
 .pille { flex: none; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 13px; border: 1.5px solid rgba(239, 207, 114, .7); border-radius: 20px; background: rgba(10, 11, 14, .62); color: var(--auf-stein); font-size: 15px; font-weight: 700; }
 .pille .icon { width: 18px; height: 18px; margin-left: -3px; color: var(--gold); }
@@ -343,6 +344,7 @@ button.zelle:disabled { cursor: default; }
 .wahl small { display: block; color: var(--druck-leise); font-size: 15px; line-height: 1.3; }
 .wahl input { appearance: none; -webkit-appearance: none; flex: none; width: 26px; height: 26px; border: 2px solid var(--druck); border-radius: 50%; cursor: pointer; }
 .wahl input:checked { background: radial-gradient(circle, var(--druck) 0 6px, transparent 6.8px); }
+.wahl label:has(:disabled) { opacity: .6; } .wahl label:has(:disabled), .wahl input:disabled { cursor: default; }
 .fehler { margin: 2px 0 9px; color: #ffc9bb; font-weight: 700; }
 .hinweis { margin: 12px 14px; padding: 11px 14px; }
 
@@ -587,7 +589,7 @@ const Regeln = (() => {
   'use strict';
 
   const AUSGABEN = ['wizard', 'deluxe'];
-  const KARTEN = 60;                          // geht mit 3, 4, 5 und 6 Spielern genau auf
+  const KARTEN = { wizard: 60, deluxe: 69 };  // 60 gehen mit 3, 4, 5 und 6 Spielern genau auf
   const SPIELERZAHL = { min: 3, max: 6 };
   // So oft kommen Bombe und Wolke höchstens in eine Runde: einmal aus der Hand, und die Hexe kann eine davon zurückholen.
   const HOECHSTENS = 2;
@@ -599,29 +601,58 @@ const Regeln = (() => {
 
   /* ---------- Spiel und Runden ---------- */
 
-  function neuesSpiel({ id, art, spieler, erster = 0, aufgehen = true, zeit = null }) {
-    const spiel = { id, art, spieler: [...spieler], einstellungen: { aufgehen }, runden: [], erstellt: zeit, geaendert: zeit };
+  function neuesSpiel({ id, art, spieler, erster = 0, aufgehen = true, offeneRunden = false, zeit = null }) {
+    const spiel = { id, art, spieler: [...spieler], einstellungen: { aufgehen, offeneRunden }, runden: [], erstellt: zeit, geaendert: zeit };
     spiel.runden.push(neueRunde(spiel, erster));
     return spiel;
   }
 
   const neueRunde = (spiel, geber) => ({ geber, aufgehen: null, ansagen: spiel.spieler.map(() => null), stiche: null, fertig: false });
 
-  // Es wird gespielt, bis alle 60 Karten ausgeteilt sind. Mit den 9 Sonderkarten von Wizard Deluxe, also 69 Karten,
-  // bleibt es laut Anleitung bei dieser Rundenzahl. Übrig bleibt dann auch in der letzten Runde eine Karte für den Trumpf.
-  const rundenBei = (anzahl) => KARTEN / anzahl;
-  const rundenzahl = (spiel) => rundenBei(spiel.spieler.length);
+  // Es wird gespielt, bis alle 60 Karten ausgeteilt sind. Mit den 9 Sonderkarten von Wizard Deluxe bleibt es laut Anleitung
+  // bei dieser Rundenzahl. Die 69 Karten reichen aber weiter, zu sechst zum Beispiel für 11 statt 10 Runden.
+  const rundenBei = (anzahl, offen = false) => Math.floor((offen ? KARTEN.deluxe : KARTEN.wizard) / anzahl);
+
+  // Offene Runden gibt es nur bei Wizard Deluxe: Ihr hört auf, wann ihr wollt, oder wenn die Karten nicht mehr reichen.
+  // Sind schon mehr Runden gespielt als in der Anleitung stehen, ist das Spiel auf jeden Fall offen.
+  const istOffen = (spiel) => spiel.art === 'deluxe' && (spiel.einstellungen.offeneRunden === true || spiel.runden.length > rundenBei(spiel.spieler.length));
+  const rundenzahl = (spiel) => rundenBei(spiel.spieler.length, istOffen(spiel));
+
+  // Sind in dieser Runde (ab 1) alle Karten verteilt, bleibt keine für den Trumpf übrig.
+  const ohneTrumpf = (spiel, nr) => nr * spiel.spieler.length === KARTEN[spiel.art];
 
   function phase(spiel) {
     const runde = laufende(spiel);
-    if (runde.fertig) return spiel.runden.length >= rundenzahl(spiel) ? 'ende' : 'gewertet';
+    if (runde.fertig) return runde.letzte || spiel.runden.length >= rundenzahl(spiel) ? 'ende' : 'gewertet';
     if (!vollstaendig(runde.ansagen)) return 'ansagen';
     return runde.stiche ? 'stiche' : 'spielen';
   }
 
   function naechsteRunde(spiel) {
     const neu = kopie(spiel);
+    delete laufende(neu).letzte;    // doch weitergespielt
     neu.runden.push(neueRunde(neu, (laufende(neu).geber + 1) % neu.spieler.length));
+    return neu;
+  }
+
+  // Ein offenes Spiel lässt sich beenden, sobald eine Runde gewertet ist. Die letzte gewertete Runde merkt sich das.
+  // Eine angefangene Runde zählt dann nicht mit.
+  const kannEnden = (spiel) => istOffen(spiel) && phase(spiel) !== 'ende' && spiel.runden[0].fertig;
+
+  function beenden(spiel) {
+    if (!kannEnden(spiel)) throw new Error('Dieses Spiel lässt sich jetzt nicht beenden.');
+    const neu = kopie(spiel);
+    if (!laufende(neu).fertig) neu.runden.pop();
+    laufende(neu).letzte = true;
+    return neu;
+  }
+
+  // Das Spiel ist zu Ende, aber die Karten reichen noch für eine Runde.
+  const gehtWeiter = (spiel) => phase(spiel) === 'ende' && spiel.runden.length < rundenBei(spiel.spieler.length, spiel.art === 'deluxe');
+
+  function rundenStellen(spiel, offeneRunden) {
+    const neu = kopie(spiel);
+    neu.einstellungen.offeneRunden = offeneRunden;
     return neu;
   }
 
@@ -631,9 +662,11 @@ const Regeln = (() => {
     return neu;
   }
 
-  // Beide Ausgaben haben dieselben Runden und dieselbe Wertung. Man kann also mitten im Spiel wechseln.
+  // Beide Ausgaben haben dieselbe Wertung. Man kann also mitten im Spiel wechseln, solange die Karten für die Runden reichen.
+  const ausgabeGeht = (spiel, art) => AUSGABEN.includes(art) && spiel.runden.length <= rundenBei(spiel.spieler.length, art === 'deluxe');
+
   function ausgabeStellen(spiel, art) {
-    if (!AUSGABEN.includes(art)) throw new RangeError('Unbekannte Ausgabe.');
+    if (!ausgabeGeht(spiel, art)) throw new RangeError('Diese Ausgabe geht hier nicht.');
     return { ...kopie(spiel), art };
   }
 
@@ -661,7 +694,7 @@ const Regeln = (() => {
   function reglerGiltAb(spiel) {
     const nr = spiel.runden.length;
     if (!letzterHatAngesagt(laufende(spiel))) return nr;
-    return nr < rundenzahl(spiel) ? nr + 1 : null;
+    return nr < rundenzahl(spiel) || gehtWeiter(spiel) ? nr + 1 : null;
   }
 
   function ansageStand(ansagen, stichzahl) {
@@ -809,7 +842,8 @@ const Regeln = (() => {
 
   return {
     AUSGABEN, SPIELERZAHL, HOECHSTENS,
-    summe, vollstaendig, neuesSpiel, rundenBei, rundenzahl, phase, naechsteRunde, werten, ausgabeStellen,
+    summe, vollstaendig, neuesSpiel, rundenBei, rundenzahl, ohneTrumpf, phase, naechsteRunde, werten, ausgabeGeht, ausgabeStellen,
+    istOffen, rundenStellen, kannEnden, beenden, gehtWeiter,
     reihenfolge, letzterHatAngesagt, darfAufgehen, reglerStellen, reglerGiltAb, ansageStand, gesperrteAnsage, gehtVerbotenAuf, ansagen,
     bomben, wolken, wolkeFuer, zuHolen, gueltig, bombeGeht, wolkeGeht, wolkeErlaubt, bombeSetzen, wolkeDazu, wolkeWeg, bombeVergessen,
     sticheBeginnen, sticheSetzen, stichePassen, korrigieren, punkte, rundenpunkte, verlauf, gesamt, rangliste, treffer,
@@ -1017,10 +1051,10 @@ const Regeln = (() => {
   const zahl = (n) => (n < 0 ? `−${-n}` : String(n));
   const plus = (n) => (n > 0 ? `+${n}` : zahl(n));
   const und = (namen) => new Intl.ListFormat('de', { type: 'conjunction' }).format(namen);
-  // Das Jahr steht nur dabei, wenn es nicht das laufende ist.
-  function datum(iso) {
-    const tag = new Date(iso);
-    return tag.toLocaleDateString('de-DE', { day: 'numeric', month: 'long', ...(tag.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
+  // Das Jahr steht nur dabei, wenn es nicht das laufende ist. In der Liste ist das Datum dann kurz geschrieben.
+  function datum(iso, kurz = false) {
+    const tag = new Date(iso), altesJahr = tag.getFullYear() !== new Date().getFullYear();
+    return tag.toLocaleDateString('de-DE', { day: 'numeric', month: altesJahr && kurz ? 'numeric' : 'long', ...(altesJahr && { year: 'numeric' }) });
   }
   const stiche = (n) => (n === 1 ? 'Stich' : 'Stiche');
   const anAus = (an) => (an ? 'An' : 'Aus');
@@ -1034,6 +1068,7 @@ const Regeln = (() => {
     weg: '<path d="M6 6l12 12M18 6L6 18"/>',
     hoch: '<path d="M12 19V5M6 11l6-6 6 6"/>',
     schloss: '<rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>',
+    fahne: '<path d="M6 21V4.5h12l-3 4 3 4H6"/>',
     muell: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
     rueck: '<path d="M8.5 5L4 9.5l4.5 4.5"/><path d="M4.5 9.5H14a5.5 5.5 0 010 11H9"/>',
   };
@@ -1054,14 +1089,16 @@ const Regeln = (() => {
   // Kurze Meldung. Sie steht über dem Pult, quer gehalten links daneben. So verdeckt sie nie, wer dran ist.
   function melde(text) {
     toast.textContent = text;
-    requestAnimationFrame(() => {
-      const pult = document.querySelector('.pult')?.getBoundingClientRect(), daneben = pult && pult.top < innerHeight / 3;
-      toast.style.bottom = pult && !daneben ? `${innerHeight - pult.top + 14}px` : '';
-      toast.style.left = daneben ? `${pult.left / 2}px` : '';
-      toast.classList.add('da');
-    });
+    requestAnimationFrame(() => { stelleMeldung(); toast.classList.add('da'); });
     clearTimeout(melde.uhr);
     melde.uhr = setTimeout(() => toast.classList.remove('da'), 3200);
+  }
+
+  // Auch nach einem Seitenwechsel: Steht sie noch da, rückt sie mit.
+  function stelleMeldung() {
+    const pult = document.querySelector('.pult')?.getBoundingClientRect(), daneben = pult && pult.top < innerHeight / 3;
+    toast.style.bottom = pult && !daneben ? `${innerHeight - pult.top + 14}px` : '';
+    toast.style.left = daneben ? `${pult.left / 2}px` : '';
   }
 
   /* Gleicht die Seite an die neue Fassung an, statt alles auszutauschen.
@@ -1131,6 +1168,7 @@ const Regeln = (() => {
     if (selbe && !WENIGER_BEWEGUNG.matches) {
       geschrieben.forEach((el, i) => el.animate([{ clipPath: 'inset(-6px 100% -6px -6px)' }, { clipPath: 'inset(-6px)' }], { duration: 240, delay: i * 40, fill: 'backwards', easing: 'ease-out' }));
     }
+    if (toast.classList.contains('da')) stelleMeldung();
     document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--leiste').trim();
     const offen = spiel && R.phase(spiel) !== 'ende' ? spiel.id : null;
     if (daten.offen !== offen) { daten.offen = offen; merken(); }
@@ -1170,9 +1208,12 @@ const Regeln = (() => {
       <span class="quader" aria-hidden="true"><span class="vorn">${schriftzug(art)}<span class="runen"><i></i><i></i><i></i><i></i></span></span><span class="seite"></span><span class="deckel"></span></span>
       <b>${SPIELNAME[art]}</b><small>${KARTEN[art]}</small></button>`;
 
+  // In einem offenen Spiel steht nicht dabei, wie viele Runden es werden.
+  const rundentitel = (spiel) => `Runde ${spiel.runden.length}${R.istOffen(spiel) ? '' : ` von ${R.rundenzahl(spiel)}`}`;
+
   function spielzeile(spiel) {
     const ende = R.phase(spiel) === 'ende';
-    const teile = [spiel.art === 'deluxe' ? 'Deluxe' : 'Wizard', ende ? datum(spiel.erstellt) : `Runde ${spiel.runden.length} von ${R.rundenzahl(spiel)}`];
+    const teile = [spiel.art === 'deluxe' ? 'Deluxe' : 'Wizard', ende ? datum(spiel.erstellt, true) : rundentitel(spiel)];
     if (R.verlauf(spiel).length) teile.push(fuehrung(spiel, ende).replace(/ (?=führt$|gewinnt$)/, '\u00a0'));
     return `<li data-key="${spiel.id}"><button class="spielzeile" data-aktion="gehe" data-wert="spiel-${spiel.id}"><svg class="marke ${spiel.art}" viewBox="0 0 24 24" aria-hidden="true"><use href="#w"/></svg>
       <span><b>${esc(spiel.spieler.join(', '))}</b><small>${esc(teile.join(' · '))}</small></span>${icon('weiter')}</button></li>`;
@@ -1196,7 +1237,7 @@ const Regeln = (() => {
   // Beim nächsten Spiel stehen die Namen der letzten Runde schon da.
   function neuesFormular() {
     const letztes = spiele().sort((a, b) => (a.erstellt < b.erstellt ? 1 : -1))[0];
-    return { namen: letztes ? [...letztes.spieler] : ['', '', ''], erster: 0, aufgehen: true };
+    return { namen: letztes ? [...letztes.spieler] : ['', '', ''], erster: 0, aufgehen: true, offeneRunden: true };
   }
 
   const platzhalter = (i) => `Spieler ${i + 1}`;
@@ -1219,7 +1260,7 @@ const Regeln = (() => {
   const namensfeld = (i, wert, eingabe, attribute, zeichen = wappen(i)) => `${zeichen}<input id="${eingabe}-${i}" value="${esc(wert)}" aria-label="Name von Spieler ${i + 1}" maxlength="14" autocomplete="off" autocorrect="off" spellcheck="false" data-eingabe="${eingabe}" data-wert="${i}" ${attribute}>`;
 
   function seiteNeu(art) {
-    const { namen } = formular, { min, max } = R.SPIELERZAHL, mit = mitspieler(), anzahl = mit.length, runden = R.rundenBei(anzahl);
+    const { namen } = formular, { min, max } = R.SPIELERZAHL, mit = mitspieler(), anzahl = mit.length, offen = art === 'deluxe' && formular.offeneRunden, runden = R.rundenBei(anzahl, offen);
     const anzeige = namenImFormular(), doppelt = doppelterName(), wer = 'Wer gibt zuerst?', heisst = (i) => esc(namen[i].trim() || platzhalter(i));
     const vorschlaege = [...new Set(daten.spiele.flatMap((s) => s?.spieler ?? []))]
       .filter((n) => !/^Spieler \d$/.test(n) && !anzeige.some((m) => m.toLowerCase() === n.toLowerCase())).slice(0, 8);
@@ -1236,12 +1277,11 @@ const Regeln = (() => {
         </section>
         <section class="gruppe"><h2>${wer}</h2>${spielerChips(anzeige, Math.max(0, mit.indexOf(formular.erster)), 'erster', wer)}</section>
         <section class="gruppe"><h2>Spieleinstellungen</h2>${reglerfeld(formular.aufgehen)}</section>
-        <section class="gruppe"><h2>${runden} Runden</h2><p>${art === 'deluxe'
-          ? 'So viele wie beim normalen Wizard, die 9 Sonderkarten ändern daran nichts. Bombe und Wolke tippst du an, während ihr spielt.'
-          : `60 Karten geteilt durch ${anzahl} Spieler.`}</p></section>
+        ${art === 'deluxe' ? rundenwahl(anzahl, offen, '<p class="fussnote">Bombe und Wolke tippst du an, während ihr spielt.</p>')
+          : `<section class="gruppe"><h2>${runden} Runden</h2><p>60 Karten geteilt durch ${anzahl} Spieler.</p></section>`}
       </div></main>
       <div class="pult">${doppelt ? `<p class="fehler" role="alert">Den Namen ${esc(doppelt)} gibt es doppelt.</p>` : ''}
-        <button class="knopf" data-aktion="starten" ${doppelt ? 'disabled' : ''}>Zu ${ZU_WIEVIELT[anzahl]} starten, ${runden} Runden</button></div>
+        <button class="knopf" data-aktion="starten" ${doppelt ? 'disabled' : ''}>Zu ${ZU_WIEVIELT[anzahl]} starten, ${offen ? 'bis zu ' : ''}${runden} Runden</button></div>
     </div>`;
   }
 
@@ -1251,13 +1291,23 @@ const Regeln = (() => {
       <small id="regler-text">${an ? 'Die Summe aller Ansagen ist frei.' : 'Die Summe aller Ansagen darf nicht gleich der Stichzahl der Runde sein.'}</small>
     </label>${fussnote ? `<p class="fussnote">${fussnote}</p>` : ''}`;
 
+  // Nur bei Wizard Deluxe: offen oder so viele Runden wie in der Anleitung. gespielt: so viele Runden gibt es in diesem Spiel schon.
+  function rundenwahl(anzahl, offen, darunter, gespielt = 0) {
+    const fest = R.rundenBei(anzahl), vorbei = gespielt > fest;
+    const feld = (wert, titel, text, an, attribute = '') => `<label><span><b>${titel}</b><small>${text}</small></span>
+          <input type="radio" name="runden" id="runden-${wert}" value="${wert}" data-eingabe="runden" ${an ? 'checked' : ''} ${attribute}></label>`;
+    return `<section class="gruppe"><h2>Wie viele Runden?</h2><div class="wahl">${
+      feld('offen', 'Offen', `Ihr hört auf, wann ihr wollt. Zu ${ZU_WIEVIELT[anzahl]} reichen die 69 Karten für ${R.rundenBei(anzahl, true)} Runden.`, offen)}${
+      feld('fest', `${fest} Runden`, vorbei ? 'Ihr habt schon mehr gespielt.' : 'Wie in der Anleitung.', !offen, vorbei ? 'disabled' : '')}</div>${darunter}</section>`;
+  }
+
   /* ---------- Der Block ---------- */
 
   function seiteBlock(spiel) {
-    const nr = spiel.runden.length, hinweis = speicherhinweis();
+    const hinweis = speicherhinweis();
     return `<div class="schirm" data-key="${spiel.id}">
       <header class="oben"><button class="zurueck" data-aktion="gehe" data-wert="">${icon('zurueck')}Spiele</button>
-        <h1>${R.phase(spiel) === 'ende' ? 'Spiel beendet' : `Runde ${nr} von ${R.rundenzahl(spiel)}`}</h1>
+        <h1>${R.phase(spiel) === 'ende' ? 'Spiel beendet' : rundentitel(spiel)}</h1>
         <span><button class="rund" data-aktion="rueckgaengig" aria-label="Rückgängig" ${frueher.at(-1)?.id === spiel.id ? '' : 'disabled'}>${icon('rueck')}</button><button class="rund" data-aktion="gehe" data-wert="spiel-${spiel.id}-einstellungen" aria-label="Spieleinstellungen">${icon('regler')}</button></span></header>
       <main class="papier"><div class="bogen">
         <p class="titelzeile">${SCHNOERKEL}<span>Block der Wahrheit</span>${SCHNOERKEL}</p>
@@ -1284,7 +1334,9 @@ const Regeln = (() => {
         : `<div class="kopfzelle">${innen}</div>`}</th>`;
     }).join('');
     const leer = '<td><div class="zelle"><span class="punkte"></span><span class="ansage"></span></div></td>'.repeat(anzahl);
-    const zeilen = Array.from({ length: R.rundenzahl(spiel) }, (_, nr) => {
+    // Ist das Spiel beendet, stehen nur noch die gespielten Runden da.
+    const wieviele = R.phase(spiel) === 'ende' ? verlauf.length : Math.max(spiel.runden.length, R.rundenzahl(spiel));
+    const zeilen = Array.from({ length: wieviele }, (_, nr) => {
       if (nr < verlauf.length) return fertigeZeile(spiel, nr, verlauf[nr], nr === verlauf.length - 1);
       return nr === laufend ? laufendeZeile(spiel, nr) : `<tr class="kommt"><th scope="row">${nr + 1}</th>${leer}</tr>`;
     }).join('');
@@ -1332,7 +1384,7 @@ const Regeln = (() => {
     return `<section class="pult" aria-label="Eintragen">${inhalt(spiel, nr, spiel.runden[nr])}</section>`;
   }
 
-  const standzeile = (gross, klein, rechts = '') => `<div class="stand"><p aria-live="polite"><b class="${gross.length > 17 ? 'lang' : ''}">${esc(gross)}</b><small>${esc(klein)}</small></p>${rechts}</div>`;
+  const standzeile = (gross, klein, rechts = '', platz = 17) => `<div class="stand"><p aria-live="polite"><b class="${gross.length > platz ? 'lang' : ''}">${esc(gross)}</b><small>${esc(klein)}</small></p>${rechts}</div>`;
   const frage = (s, gross, klein) => `<div class="frage">${wappen(s)}<p><b>${gross}</b>${klein}</p></div>`;
   const ansagenAendern = (nr) => `<button class="pille" data-aktion="korrigieren" data-wert="${nr}">Ansagen ändern</button>`;
 
@@ -1348,7 +1400,7 @@ const Regeln = (() => {
       const klassen = ['taste', z === gesperrt && 'gesperrt', z === angesagt && 'angesagt', z > frei && 'kaum'].filter(Boolean).join(' ');
       return `<button class="${klassen}" data-aktion="zahl" data-wert="${z}" aria-pressed="${z === gewaehlt}" ${z === gesperrt ? 'aria-disabled="true" aria-describedby="sperrgrund"' : ''}>${z}${z === gesperrt ? icon('schloss') : ''}</button>`;
     };
-    const reihen = Math.ceil((n + 1) / 7);    // höchstens 7 nebeneinander, die Reihen möglichst gleich lang
+    const reihen = Math.ceil((n + 1) / (n > 20 ? 8 : 7));    // höchstens 3 Reihen, möglichst gleich lang
     return `<div class="tasten f${s}" style="--spalten:${Math.ceil((n + 1) / reihen)}">${Array.from({ length: n + 1 }, (_, z) => taste(z)).join('')}</div>`;
   }
 
@@ -1387,12 +1439,13 @@ const Regeln = (() => {
 
   function pultErgebnis(spiel, nr, runde) {
     const ende = R.phase(spiel) === 'ende', naechste = nr + 2, geber = esc(spiel.spieler[(runde.geber + 1) % spiel.spieler.length]);
-    // Beim normalen Wizard sind in der letzten Runde alle Karten verteilt, für den Trumpf bleibt keine übrig.
-    const ohneTrumpf = spiel.art === 'wizard' && naechste === R.rundenzahl(spiel) ? ', ohne Trumpf' : '';
-    return `${standzeile(fuehrung(spiel, ende), `mit ${zahl(R.rangliste(spiel)[0].punkte)} Punkten`)}
+    // Ein offenes Spiel könnt ihr nach jeder Runde beenden. Auch danach geht es noch weiter, solange die Karten reichen.
+    const rechts = R.gehtWeiter(spiel) ? `<button class="pille" data-aktion="naechsteRunde">Runde ${naechste} spielen</button>`
+      : R.kannEnden(spiel) ? '<button class="pille" data-aktion="beenden">Spiel beenden</button>' : '';
+    return `${standzeile(fuehrung(spiel, ende), `mit ${zahl(R.rangliste(spiel)[0].punkte)} Punkten`, rechts, rechts ? 10 : 17)}
       <ul class="rundenpunkte" data-n="${spiel.spieler.length}" aria-label="Punkte aus Runde ${nr + 1}">${R.rundenpunkte(spiel, nr).map((p, s) => `<li>${wappen(s)}${leise(esc(spiel.spieler[s]))}<b class="${p > 0 ? '' : 'minus'}">${plus(p)}</b></li>`).join('')}</ul>
       ${ende ? `<div class="knoepfe"><button class="knopf zweit" data-aktion="endstand">Endstand</button><button class="knopf" data-aktion="gehe" data-wert="neu-${spiel.art}">Neues Spiel</button></div>`
-        : `<button class="knopf" data-aktion="naechsteRunde">Runde ${naechste} beginnen<small>${geber} gibt jedem ${naechste} Karten${ohneTrumpf}</small></button>`}`;
+        : `<button class="knopf" data-aktion="naechsteRunde">Runde ${naechste} beginnen<small>${geber} gibt jedem ${naechste} Karten${R.ohneTrumpf(spiel, naechste) ? ', ohne Trumpf' : ''}</small></button>`}`;
   }
 
   /* ---------- Wizard Deluxe: Bombe und Wolke ----------
@@ -1423,20 +1476,27 @@ const Regeln = (() => {
 
   function reglerFussnote(spiel) {
     const nr = spiel.runden.length, ab = R.reglerGiltAb(spiel), fertig = laufende(spiel).fertig;
-    if (R.phase(spiel) === 'ende') return 'Das Spiel ist zu Ende, eine Änderung wirkt hier nicht mehr.';
+    if (R.phase(spiel) === 'ende') return ab ? `Das Spiel ist zu Ende. Spielt ihr doch weiter, gilt es ab Runde ${ab}.` : 'Das Spiel ist zu Ende, eine Änderung wirkt hier nicht mehr.';
     if (ab === nr) return `Gilt sofort, auch für Runde ${nr}. Punkte ändern sich dadurch nie.`;
     if (ab === null) return `In der letzten Runde ist schon alles angesagt. Dort bleibt es bei „${anAus(R.darfAufgehen(spiel, nr - 1))}“.`;
     if (fertig) return `Gilt ab Runde ${ab}. Punkte ändern sich dadurch nie.`;
     return `Gilt ab Runde ${ab}. In Runde ${nr} ist schon alles angesagt, dort bleibt es bei „${anAus(R.darfAufgehen(spiel, nr - 1))}“. Punkte ändern sich dadurch nie.`;
   }
 
+  // Wer mitten in einer Runde aufhören will, kann das hier. Nach einer gewerteten Runde geht es auch auf dem Pult.
+  const beendenfeld = (spiel) => (!R.kannEnden(spiel) ? '' : `<button class="textknopf" data-aktion="beenden">${icon('fahne')}Spiel jetzt beenden</button>${
+    laufende(spiel).fertig ? '' : `<p class="fussnote">Runde ${spiel.runden.length} ist noch nicht gewertet und zählt dann nicht mit.</p>`}`);
+
   function seiteEinstellungen(spiel) {
+    const anzahl = spiel.spieler.length, offen = R.istOffen(spiel);
     return `<div class="schirm voll" data-key="${spiel.id}-einstellungen">
       <header class="oben"><button class="zurueck" data-aktion="gehe" data-wert="spiel-${spiel.id}">${icon('zurueck')}Block</button><h1>Spieleinstellungen</h1><span></span></header>
       <main class="papier"><div class="bogen">
         <section class="gruppe">${reglerfeld(spiel.einstellungen.aufgehen, reglerFussnote(spiel))}</section>
-        <section class="gruppe"><h2>Womit spielt ihr?</h2><div class="wahl">${R.AUSGABEN.map((a) => `<label><span><b>${SPIELNAME[a]}</b><small>${KARTEN[a]}</small></span>
-          <input type="radio" name="ausgabe" id="ausgabe-${a}" value="${a}" data-eingabe="ausgabe" ${a === spiel.art ? 'checked' : ''}></label>`).join('')}</div><p class="fussnote">Runden und Punkte bleiben beim Wechseln gleich.</p></section>
+        <section class="gruppe"><h2>Womit spielt ihr?</h2><div class="wahl">${R.AUSGABEN.map((a) => `<label><span><b>${SPIELNAME[a]}</b><small>${R.ausgabeGeht(spiel, a) ? KARTEN[a] : `60 Karten reichen nur für ${R.rundenBei(anzahl)} Runden`}</small></span>
+          <input type="radio" name="ausgabe" id="ausgabe-${a}" value="${a}" data-eingabe="ausgabe" ${a === spiel.art ? 'checked' : ''} ${R.ausgabeGeht(spiel, a) ? '' : 'disabled'}></label>`).join('')}</div>
+          <p class="fussnote">${offen ? 'Punkte bleiben beim Wechseln gleich. Offene Runden gibt es nur bei Wizard Deluxe.' : 'Runden und Punkte bleiben beim Wechseln gleich.'}</p></section>
+        ${spiel.art === 'deluxe' ? rundenwahl(anzahl, offen, beendenfeld(spiel), spiel.runden.length) : ''}
         <section class="gruppe"><h2>Namen</h2><ul class="zeilen">${spiel.spieler.map((n, s) => `<li class="namenszeile">${namensfeld(s, n, 'umbenennen', 'enterkeyhint="done"')}</li>`).join('')}</ul></section>
         <section class="gruppe"><p>${SPIELNAME[spiel.art]} vom ${datum(spiel.erstellt)}</p><button class="textknopf gefahr" data-aktion="loeschfrage">${icon('muell')}Spiel löschen</button></section>
       </div></main></div>`;
@@ -1480,7 +1540,7 @@ const Regeln = (() => {
     const holen = R.zuHolen(nr, entwurf), gilt = R.gueltig(nr, entwurf), verteilt = gemacht ? R.summe(gemacht) : 0, punkte = gemacht ? R.rundenpunkte(spiel, nr, entwurf) : null;
     const karten = spiel.art === 'deluxe' || R.bomben(entwurf) || R.wolken(entwurf).length;
     const geberText = nr < spiel.runden.length - 1 ? `Der Geber gilt nur für Runde ${n}.`
-      : n < R.rundenzahl(spiel) ? `In Runde ${n + 1} gibt dann ${esc(namen[folge[0]])}.` : '';
+      : n < R.rundenzahl(spiel) && !entwurf.letzte ? `In Runde ${n + 1} gibt dann ${esc(namen[folge[0]])}.` : '';
     return blattrahmen(`Runde ${n} korrigieren`, `<div class="absatz"><p>Wer hat gegeben?</p>${spielerChips(namen, entwurf.geber, 'entwurfGeber', 'Wer hat gegeben?')}</div>
       <table class="korrektur"><thead><tr><th></th><th scope="col">angesagt</th>${gemacht ? '<th scope="col">gemacht</th><th scope="col">Punkte</th>' : ''}</tr></thead>
         <tbody>${folge.map((s) => `<tr><th scope="row"><span>${wappen(s)}<b>${esc(namen[s])}${R.wolkeFuer(entwurf, s) ? `<small>mit Wolke ${gilt[s]}</small>` : ''}</b></span></th><td>${zahlwahl('ansage', s, entwurf.ansagen[s], n, `${esc(namen[s])} angesagt`)}</td>
@@ -1537,7 +1597,7 @@ const Regeln = (() => {
       if (doppelterName()) return;
       const spiel = R.neuesSpiel({
         id: Date.now().toString(36), art: seite().art, spieler: namenImFormular(), erster: Math.max(0, mitspieler().indexOf(formular.erster)),
-        aufgehen: formular.aufgehen, zeit: new Date().toISOString(),
+        aufgehen: formular.aufgehen, offeneRunden: seite().art === 'deluxe' && formular.offeneRunden, zeit: new Date().toISOString(),
       });
       daten.spiele.push(spiel);
       speichern();
@@ -1560,6 +1620,12 @@ const Regeln = (() => {
     sticheBeginnen() { wertenWennEsPasst(R.sticheBeginnen(seite().spiel)); },
     werten() { werten(seite().spiel); },
     naechsteRunde() { uebernehme(R.naechsteRunde(seite().spiel)); },
+    beenden() {
+      const { spiel, name } = seite();
+      uebernehme(R.beenden(spiel));
+      if (name === 'einstellungen') gehe(`spiel-${spiel.id}`);
+      oeffne({ art: 'endstand' });
+    },
     endstand() { oeffne({ art: 'endstand' }); },
     rueckgaengig() {
       const { spiel } = seite(), { runden } = frueher.pop();
@@ -1672,6 +1738,12 @@ const Regeln = (() => {
     if (eingabe === 'ausgabe') {
       uebernehme(R.ausgabeStellen(spiel, el.value));
       melde(`Ihr spielt jetzt mit ${SPIELNAME[el.value]}.`);
+    }
+    if (eingabe === 'runden') {
+      const offen = el.value === 'offen';
+      if (!spiel) { formular.offeneRunden = offen; zeichne(); return; }
+      uebernehme(R.rundenStellen(spiel, offen));
+      melde(offen ? 'Die Rundenzahl ist jetzt offen.' : `Nach Runde ${R.rundenBei(spiel.spieler.length)} ist Schluss.`);
     }
     if (eingabe === 'umbenennen') {
       const name = el.value.trim(), belegt = spiel.spieler.some((n, s) => s !== Number(wert) && n.toLowerCase() === name.toLowerCase());
